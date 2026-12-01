@@ -19,6 +19,16 @@ function modify(path, change) {
   writeFileSync(path, edited);
 }
 
+const storeBeta = process.argv.includes("--store-beta");
+// Preserve the existing preview build (including its separate package ID and
+// Health Connect bridge). Store beta builds deliberately use manual steps.
+if (storeBeta) {
+  modify(join(base, "variables.gradle"), text => text.replace(/minSdkVersion\s*=\s*24/, "minSdkVersion = 28"));
+  writeTrackFitLauncherIcons(base);
+  console.log("TrackFit Android store beta prepared without device health access.");
+  process.exit(0);
+}
+
 modify(join(base, "build.gradle"), text => {
   const marker = /classpath ['"]com\.android\.tools\.build:gradle:[^'"]+['"]/;
   if (!marker.test(text)) throw new Error("Unexpected Gradle root structure");
