@@ -5,6 +5,8 @@ permissions:
   contents: read
 jobs:
   signed-beta:
+    # Do not pass release signing secrets to unreviewed source branches.
+    if: github.ref == 'refs/heads/ui-app-shell'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -37,19 +39,17 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
       - name: Install web dependencies
         run: npm ci
-      - name: Install locked native shell tooling
-        run: npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/android@8.3.0 @capacitor/cli@8.3.0
-      - name: Register native Health Connect bridge
-        run: node native/android/prepare-web.mjs
       - name: Build TrackFit web assets
         env:
           VITE_SUPABASE_URL: ${{ secrets.TRACKFIT_SUPABASE_URL || 'https://bhndpwknqwseapjwlxvs.supabase.co' }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.TRACKFIT_SUPABASE_ANON_KEY || 'sb_publishable_5-52SugRvIlrv23SxDO_ng_emCyyCaf' }}
         run: npm run build
+      - name: Install pinned native shell tooling after the locked web build
+        run: npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/android@8.3.0 @capacitor/cli@8.3.0
       - name: Generate and prepare Android
         run: |
           npx cap add android
-          node native/android/prepare-shell.mjs
+          node native/android/prepare-shell.mjs --store-beta
           npx cap sync android
       - name: Configure signed beta privately
         env:
@@ -59,15 +59,16 @@ jobs:
           TRACKFIT_ANDROID_KEY_PASSWORD: ${{ secrets.TRACKFIT_ANDROID_KEY_PASSWORD }}
           TRACKFIT_ANDROID_BUILD_NUMBER: ${{ github.run_number }}
         run: |
+          umask 077
+          trap 'rm -f "${GITHUB_WORKSPACE}/android/app/trackfit-release.keystore"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/trackfit-release.keystore
-          chmod 600 android/app/trackfit-release.keystore
           node native/android/configure-release-signing.mjs
           cd android && chmod +x gradlew && ./gradlew --no-daemon assembleRelease bundleRelease
-          rm -f app/trackfit-release.keystore
-      - name: Confirm signed APK
+      - name: Confirm signed APK and Play bundle
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose android/app/build/outputs/apk/release/app-release.apk
+          LC_ALL=C jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab | grep -Fx 'jar verified.'
       - name: Upload signed beta APK and Play bundle
         uses: actions/upload-artifact@v4
         with:
