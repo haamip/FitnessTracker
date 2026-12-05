@@ -1,0 +1,144 @@
+name: TrackFit Signed iPhone Beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App Store marketing version (for example, 1.0.0)
+        required: true
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  signed-beta:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check release configuration
+        env:
+          CERTIFICATE: ${{ secrets.TRACKFIT_IOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.TRACKFIT_IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.TRACKFIT_IOS_PROFILE_BASE64 }}
+          VITE_SUPABASE_URL: ${{ secrets.TRACKFIT_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.TRACKFIT_SUPABASE_ANON_KEY }}
+          MARKETING_VERSION: ${{ inputs.version }}
+        run: |
+          for key in CERTIFICATE CERTIFICATE_PASSWORD PROFILE VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing $key. Configure the TrackFit iOS signing and Supabase Actions secrets."
+              exit 1
+            fi
+          done
+          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Use a version in the form 1.0.0."
+            exit 1
+          fi
+          xcodebuild -version
+      - name: Build and bundle TrackFit
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.TRACKFIT_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.TRACKFIT_SUPABASE_ANON_KEY }}
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/ios@8.3.0 @capacitor/cli@8.3.0 @resvg/resvg-js@2.6.2
+          npm run build
+          npx cap add ios
+          npx cap sync ios
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { Resvg } from '@resvg/resvg-js';
+
+          const directory = 'ios/App/App/Assets.xcassets/AppIcon.appiconset';
+          const svg = readFileSync('public/favicon.svg', 'utf8');
+          const image = new Resvg(svg, { background: '#101F37', fitTo: { mode: 'width', value: 1024 } });
+          writeFileSync(directory + '/TrackFit.png', image.render().asPng());
+          writeFileSync(directory + '/Contents.json', JSON.stringify({
+            images: [{ filename: 'TrackFit.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }],
+            info: { author: 'xcode', version: 1 },
+          }));
+          JS
+      - name: Archive and export signed IPA
+        env:
+          CERTIFICATE: ${{ secrets.TRACKFIT_IOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.TRACKFIT_IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.TRACKFIT_IOS_PROFILE_BASE64 }}
+          MARKETING_VERSION: ${{ inputs.version }}
+        run: |
+          signing_dir="$(mktemp -d)"
+          keychain="$signing_dir/build.keychain-db"
+          installed_profile=""
+          cleanup() {
+            security delete-keychain "$keychain" 2>/dev/null || true
+            if [[ -n "$installed_profile" ]]; then rm -f "$installed_profile"; fi
+            rm -rf "$signing_dir"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$CERTIFICATE" | base64 -D > "$signing_dir/distribution.p12"
+          printf '%s' "$PROFILE" | base64 -D > "$signing_dir/distribution.mobileprovision"
+          security cms -D -i "$signing_dir/distribution.mobileprovision" > "$signing_dir/profile.plist"
+          plist='/usr/libexec/PlistBuddy'
+          team_id="$("$plist" -c 'Print :TeamIdentifier:0' "$signing_dir/profile.plist")"
+          profile_id="$("$plist" -c 'Print :UUID' "$signing_dir/profile.plist")"
+          app_id="$("$plist" -c 'Print :Entitlements:application-identifier' "$signing_dir/profile.plist")"
+          bundle_id="$(node -p "require('./capacitor.config.json').appId")"
+          if [[ "$app_id" != "$team_id.$bundle_id" ]]; then
+            echo "::error::The provisioning profile must match $bundle_id."
+            exit 1
+          fi
+
+          keychain_password="$(openssl rand -hex 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$signing_dir/distribution.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+
+          profile_dir=~/Library/Developer/Xcode/UserData/Provisioning\ Profiles
+          mkdir -p "$profile_dir"
+          installed_profile="$profile_dir/$profile_id.mobileprovision"
+          cp "$signing_dir/distribution.mobileprovision" "$installed_profile"
+
+          xcodebuild archive \
+            -workspace ios/App/App.xcworkspace -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$signing_dir/TrackFit.xcarchive" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
+            DEVELOPMENT_TEAM="$team_id" PROVISIONING_PROFILE_SPECIFIER="$profile_id" \
+            MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+
+          python3 - "$signing_dir/export.plist" "$team_id" "$bundle_id" "$profile_id" <<'PY'
+          import plistlib
+          import sys
+
+          path, team, bundle, profile = sys.argv[1:]
+          with open(path, "wb") as output:
+              plistlib.dump({
+                  "method": "app-store-connect",
+                  "destination": "export",
+                  "signingStyle": "manual",
+                  "signingCertificate": "Apple Distribution",
+                  "teamID": team,
+                  "provisioningProfiles": {bundle: profile},
+                  "manageAppVersionAndBuildNumber": False,
+              }, output)
+          PY
+          xcodebuild -exportArchive -archivePath "$signing_dir/TrackFit.xcarchive" \
+            -exportOptionsPlist "$signing_dir/export.plist" -exportPath ios-release
+      - name: Upload signed iPhone build
+        uses: actions/upload-artifact@v4
+        with:
+          name: trackfit-ios-release
+          path: ios-release/*.ipa
+          if-no-files-found: error
+          retention-days: 14
