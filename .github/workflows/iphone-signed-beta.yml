@@ -50,23 +50,26 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.TRACKFIT_SUPABASE_ANON_KEY }}
         run: |
           npm ci
-          npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/ios@8.3.0 @capacitor/cli@8.3.0 @resvg/resvg-js@2.6.2
+          npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/ios@8.3.0 @capacitor/cli@8.3.0 @resvg/resvg-js@2.6.2 pngjs@7.0.0
           npm run build
           npx cap add ios
           npx cap sync ios
           node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
           import { Resvg } from '@resvg/resvg-js';
+          import { PNG } from 'pngjs';
 
           const directory = 'ios/App/App/Assets.xcassets/AppIcon.appiconset';
           const svg = readFileSync('public/favicon.svg', 'utf8');
           const image = new Resvg(svg, { background: '#101F37', fitTo: { mode: 'width', value: 1024 } });
-          writeFileSync(directory + '/TrackFit.png', image.render().asPng());
+          const pixels = PNG.sync.read(image.render().asPng());
+          writeFileSync(directory + '/TrackFit.png', PNG.sync.write(pixels, { colorType: 2 }));
           writeFileSync(directory + '/Contents.json', JSON.stringify({
             images: [{ filename: 'TrackFit.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }],
             info: { author: 'xcode', version: 1 },
           }));
           JS
+          plutil -insert NSCameraUsageDescription -string 'TrackFit uses the camera to scan food barcodes and take meal photos.' ios/App/App/Info.plist
       - name: Archive and export signed IPA
         env:
           CERTIFICATE: ${{ secrets.TRACKFIT_IOS_CERTIFICATE_BASE64 }}
