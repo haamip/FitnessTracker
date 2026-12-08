@@ -27,7 +27,8 @@ steps = [
     ("boot", ["xcrun", "simctl", "boot", udid], 60),
     ("boot readiness", ["xcrun", "simctl", "bootstatus", udid, "-b"], 210),
     ("install", ["xcrun", "simctl", "install", udid, app], 90),
-    ("launch", ["xcrun", "simctl", "launch", udid, "nz.hakt.trackfit"], 60),
+    # The first launch also starts simulator services after installation.
+    ("launch", ["xcrun", "simctl", "launch", udid, "nz.hakt.trackfit"], 180),
 ]
 for title, args, seconds in steps:
     print(f"iPhone simulator: {title}", flush=True)
