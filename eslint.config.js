@@ -8,6 +8,8 @@ export default [
     ignores: [
       "external/**",
       "dist/**",
+      "android/**",
+      "ios/**",
       "build/**",
       "coverage/**",
       ".vercel/**",

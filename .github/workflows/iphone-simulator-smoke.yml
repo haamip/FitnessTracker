@@ -1,9 +1,21 @@
-name: TrackFit iPhone Simulator Smoke (Manual)
+name: TrackFit iPhone Simulator Smoke
 
-# macOS + Xcode simulator minutes cost more than Linux tests.
-# Run manually once per release; iPhone Safari-sized browser tests run on PRs.
+# Use macOS only when iPhone packaging changes, or when manually requested.
 on:
   workflow_dispatch:
+    inputs:
+      healthkit_preview:
+        description: Include the experimental Apple Health bridge (simulator only)
+        type: boolean
+        default: false
+  pull_request:
+    branches:
+      - ui-app-shell
+    paths:
+      - '.github/workflows/iphone-simulator-smoke.yml'
+      - '.github/workflows/iphone-testflight-beta.yml'
+      - 'capacitor.config.json'
+      - 'native/ios/**'
 
 permissions:
   contents: read
@@ -33,21 +45,39 @@ jobs:
       - name: Install locked web dependencies
         run: npm ci
       - name: Install Capacitor iOS (fixed version)
+        if: inputs.healthkit_preview == true
         run: npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/ios@8.3.0 @capacitor/cli@8.3.0
+      - name: Register native-only Apple Health bridge
+        if: inputs.healthkit_preview == true
+        run: node native/ios/prepare-web.mjs
       - name: Build iPhone web assets with dummy auth settings
         env:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_ANON_KEY: ci-iphone-test-placeholder
         run: npm run build
-      - name: Generate iOS native shell and synchronize
+      - name: Install Capacitor iOS after the locked store beta build
+        if: inputs.healthkit_preview != true
+        run: npm install --no-save --package-lock=false @capacitor/core@8.3.0 @capacitor/ios@8.3.0 @capacitor/cli@8.3.0
+      - name: Generate and sync iOS native shell
+        env:
+          HEALTHKIT_PREVIEW: ${{ inputs.healthkit_preview }}
         run: |
           npx cap add ios
+          if [ "$HEALTHKIT_PREVIEW" = true ]; then
+            node native/ios/prepare-shell.mjs
+            gem install xcodeproj --no-document
+            ruby native/ios/configure-xcode.rb
+            plutil -lint ios/App/App/TrackFit.entitlements
+          else
+            node native/ios/prepare-shell.mjs --store-beta
+          fi
+          plutil -lint ios/App/App/Info.plist
           npx cap sync ios
       - name: Build unsigned iOS Simulator app
         run: |
           mkdir -p ios-test-results
           xcodebuild \
-            -workspace ios/App/App.xcworkspace \
+            -project ios/App/App.xcodeproj \
             -scheme App \
             -configuration Debug \
             -sdk iphonesimulator \

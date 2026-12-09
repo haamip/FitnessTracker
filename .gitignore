@@ -12,3 +12,12 @@ scripts/*.log
 # Playwright
 test-results/
 playwright-report/
+
+# Generated Capacitor projects and signing material (never commit)
+/android/
+/ios/
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision

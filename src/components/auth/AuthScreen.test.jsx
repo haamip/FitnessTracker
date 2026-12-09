@@ -6,6 +6,7 @@ vi.mock("../../services/supabase", () => ({
     auth: {
       signUp: vi.fn(),
       signInWithPassword: vi.fn(),
+      resetPasswordForEmail: vi.fn(),
     },
   },
 }));
@@ -28,6 +29,22 @@ describe("TrackFit account password setup", () => {
     vi.clearAllMocks();
     supabase.auth.signUp.mockResolvedValue({ data: { user: { id: "test-id" } }, error: null });
     supabase.auth.signInWithPassword.mockResolvedValue({ data: {}, error: null });
+  });
+
+  it("sends native password-reset links to the public TrackFit recovery screen", async () => {
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true });
+    supabase.auth.resetPasswordForEmail.mockResolvedValue({ error: null });
+    try {
+      render(<AuthScreen />);
+      fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+      fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "tester@example.com" } });
+      fireEvent.submit(screen.getByLabelText("Email address").closest("form"));
+      await waitFor(() => expect(supabase.auth.resetPasswordForEmail).toHaveBeenCalledWith(
+        "tester@example.com", { redirectTo: "https://fitness-tracker-rosy-nu.vercel.app" },
+      ));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("shows a sign-up checklist and confirm-password field", () => {

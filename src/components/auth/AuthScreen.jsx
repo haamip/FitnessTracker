@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { ArrowRight, Check, Circle, Dumbbell, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import { supabase } from "../../services/supabase";
+import { isTrackFitNativeApp } from "../../services/watchConnectionStatus";
 import "./AuthScreen.css";
 
 // Keep beta confirmation links on the real app, not Supabase's localhost default.
 // Developers can override this when testing a separate auth callback.
-const getSignupRedirectUrl = () =>
+const getPublicAuthRedirectUrl = () =>
   import.meta.env.VITE_AUTH_REDIRECT_URL ||
-  (import.meta.env.DEV ? window.location.origin : "https://fitness-tracker-rosy-nu.vercel.app");
+  (import.meta.env.DEV && !isTrackFitNativeApp() ? window.location.origin : "https://fitness-tracker-rosy-nu.vercel.app");
 
 const passwordRequirements = [
   { label: "At least 8 characters", check: (value) => value.length >= 8 },
@@ -58,14 +59,14 @@ export default function AuthScreen({ recovery = false, onRecoveryComplete }) {
     try {
       if (isForgot) {
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: window.location.origin + "/",
+          redirectTo: isTrackFitNativeApp() ? getPublicAuthRedirectUrl() : window.location.origin + "/",
         });
         if (error) throw error;
         setMessage("If this email has a TrackFit account, a password reset link will arrive shortly. Check your spam folder.");
         return;
       }
       const result = isSignup
-        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: getSignupRedirectUrl() } })
+        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: getPublicAuthRedirectUrl() } })
         : await supabase.auth.signInWithPassword({ email, password });
 
       setMessage(

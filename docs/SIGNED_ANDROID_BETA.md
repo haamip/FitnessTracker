@@ -3,7 +3,7 @@
 TrackFit's automatically generated **debug preview APK** is signed with a temporary Android debug key. That signature can change between GitHub Actions runners, which explains occasional failed installs or update collisions. Debug artifacts are **not** suitable for store distribution.
 
 ## New supported path
-The GitHub Actions workflow **TrackFit Signed Android Beta** (`.github/workflows/android-signed-beta.yml`) can be run manually after setting the four encrypted repository Actions secrets. It generates the Capacitor Android project, registers the native Health Connect bridge, configures **release** signing on the generated Gradle project, builds an APK and AAB, verifies the APK signature and uploads both as GitHub Actions artifacts. This repository is public, so do not treat build artifacts as private. Builds never automatically publish to Google Play.
+The GitHub Actions workflow **TrackFit Signed Android Beta** (`.github/workflows/android-signed-beta.yml`) can be run manually after setting the four encrypted repository Actions secrets. It packages the same web source as iOS, configures **release** signing, generates an APK and Play AAB, verifies their signatures and uploads them as GitHub Actions artifacts. The store beta uses manual steps until device imports are isolated from third-party coaching and analytics. The separate Android preview still supports Health Connect. This repository is public, so do not treat build artifacts as private. Builds never automatically publish to Google Play.
 
 **Required GitHub repository Actions secrets:**
 
@@ -19,7 +19,7 @@ The script `native/android/configure-release-signing.mjs` reads environment vari
 ## Launch checklist
 1. Owner creates and privately backs up keystore; saves four GitHub encrypted secrets.
 2. Run Actions → **TrackFit Signed Android Beta** → Run workflow.
-3. Verify signature, install signed beta on a test Android phone, grant Health Connect permissions, test steps and app updates using two successive signed builds.
+3. Install the signed beta on a test Android phone and check existing-account login, manual steps, and app updates using two successive signed builds. Do not expect Health Connect permissions on this build.
 4. Verify privacy/data isolation across accounts, working AI with server-side `OPENAI_API_KEY`, and fully synced workouts/nutrition/cardio.
 5. Enroll in Google Play App Signing and upload the signed AAB only after store listing, policies, health-data declaration and feature tests are complete.
 
